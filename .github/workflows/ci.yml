@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  pull_request:
+    branches:
+      - main
+  push:
+    branches:
+      - main
+
+# Deny all permissions by default; grant only what each job needs.
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: lint
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
+      - name: Run pre-commit
+        run: |
+          uv sync --frozen
+          uv run --frozen --no-sync pre-commit run --all-files --show-diff-on-failure
+
+  test:
+    name: test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
+      - name: Run unit tests
+        run: |
+          uv sync --frozen
+          uv run --frozen --no-sync pytest -v
+
+  # Build each target for linux/amd64, the platform E2B runs, and run the check
+  # scripts/build_template.py runs again in a sandbox after a template build.
+  # Needs no E2B credentials, so it runs on pull requests from forks too.
+  image:
+    name: image (${{ matrix.target }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [agent, proxy]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker buildx build --load --platform linux/amd64 --target "$TARGET" --tag seizu-e2b-sandbox:ci .
+        env:
+          TARGET: ${{ matrix.target }}
+
+      - name: Check image
+        run: scripts/check-image.sh seizu-e2b-sandbox:ci

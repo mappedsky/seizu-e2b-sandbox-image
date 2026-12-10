@@ -1,0 +1,67 @@
+[project]
+name = "seizu-e2b-sandbox-image"
+version = "0.0.0"
+description = "E2B sandbox templates for Seizu's coding agent and its credential proxy"
+license = "Apache-2.0"
+# The images' interpreter; keep in step with the Dockerfile's base image. The
+# proxy group's wheels are resolved for it.
+requires-python = ">=3.13,<3.14"
+dependencies = []
+
+[dependency-groups]
+# The credential proxy: LiteLLM's proxy server, installed into the `proxy`
+# image, hash-checked, from uv.lock. FastAPI is pinned beside LiteLLM as a
+# ceiling: LiteLLM's proxy imports `fastapi.dependencies.utils.get_flat_dependant`,
+# which FastAPI removed in 0.140.7, while LiteLLM's own range admits newer
+# FastAPI releases. Raise it only with a LiteLLM that no longer imports it; the
+# Dockerfile's import check fails the build otherwise.
+proxy = [
+    "fastapi==0.140.6",
+    "litellm[proxy]==1.100.4",
+]
+# scripts/build_template.py: builds an E2B template from a published image.
+build = [
+    "e2b>=2.30.0",
+]
+dev = [
+    "mypy",
+    "pre-commit",
+    "pytest",
+    "pytest-timeout",
+    "ruff",
+]
+
+[tool.uv]
+package = false
+default-groups = ["dev", "build"]
+# Resolve only to releases at least a week old. To take an urgent fix sooner,
+# exempt that one package with
+# `exclude-newer-package = { <name> = "<RFC 3339 timestamp>" }`.
+exclude-newer = "7 days"
+# The proxy image and the template builder never share an environment, and
+# LiteLLM's exact pins (rich<14, for one) are incompatible with a current e2b
+# SDK, so each group resolves on its own.
+conflicts = [[{ group = "proxy" }, { group = "build" }]]
+
+[tool.ruff]
+line-length = 120
+target-version = "py313"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "UP", "B", "S", "BLE", "A", "N"]
+ignore = ["E203", "E701"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S603", "S607"]
+
+[tool.mypy]
+python_version = "3.13"
+strict = true
+files = ["scripts", "tests"]
+mypy_path = ["scripts"]
+
+[tool.pytest.ini_options]
+pythonpath = ["scripts"]
+testpaths = ["tests"]
+timeout = 120
+addopts = "--strict-markers"
