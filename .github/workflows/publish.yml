@@ -1,0 +1,171 @@
+name: Publish
+
+# main publishes `edge` and `sha-<commit>`; a `v<semver>` tag publishes the
+# version tags and `latest`. Each target is its own image, named after this
+# repository with `-agent` or `-proxy` appended, with build provenance and an
+# SBOM attached and a signed GitHub attestation.
+#
+# Then, when the `e2b` environment holds an E2B_API_KEY secret, each image is
+# built into an E2B template in that key's team, from the published digest
+# after its attestation verifies, and checked in a sandbox. The tags match the
+# image's.
+on:
+  push:
+    branches:
+      - main
+    tags:
+      - "v*"
+
+# Deny all permissions by default; grant only what each job needs.
+permissions: {}
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    name: Build and publish ${{ matrix.target }} to GitHub Container Registry
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: agent
+            description: The E2B template image for Seizu's coding agent
+          - target: proxy
+            description: The E2B template image for Seizu's credential proxy
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Generate image metadata
+        id: meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ghcr.io/${{ github.repository }}-${{ matrix.target }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=edge,branch=main
+            type=sha,format=long
+          labels: |
+            org.opencontainers.image.title=seizu-e2b-sandbox-image-${{ matrix.target }}
+            org.opencontainers.image.description=${{ matrix.description }}
+
+      - name: Build and publish image
+        id: build
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          target: ${{ matrix.target }}
+          platforms: linux/amd64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-name: ghcr.io/${{ github.repository }}-${{ matrix.target }}
+          subject-digest: ${{ steps.build.outputs.digest }}
+          push-to-registry: true
+
+  e2b:
+    name: Build ${{ matrix.target }} E2B template
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    # The only job that sees the E2B API key. Restrict the environment's
+    # deployments to main and v* tags.
+    environment: e2b
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: agent
+            name: seizu-agent
+          - target: proxy
+            name: seizu-litellm-proxy
+    permissions:
+      contents: read
+      attestations: read
+    steps:
+      - name: Check for an E2B API key
+        id: key
+        run: |
+          if [ -n "$E2B_API_KEY" ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::No E2B_API_KEY in the e2b environment; no template is built."
+          fi
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: steps.key.outputs.present == 'true'
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        if: steps.key.outputs.present == 'true'
+        with:
+          version: "0.13.13"
+          enable-cache: false
+
+      # The image this commit published, by digest, and only once its
+      # attestation says this repository's workflow built it from this commit.
+      - name: Resolve and verify the image
+        id: image
+        if: steps.key.outputs.present == 'true'
+        run: |
+          repository="ghcr.io/${GITHUB_REPOSITORY}-${TARGET}"
+          digest="$(docker buildx imagetools inspect "${repository}:sha-${GITHUB_SHA}" --format '{{json .Manifest}}' | jq -r .digest)"
+          if [[ ! "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+            echo "::error::could not resolve ${repository}:sha-${GITHUB_SHA}"
+            exit 1
+          fi
+          gh attestation verify "oci://${repository}@${digest}" --repo "$GITHUB_REPOSITORY" \
+            --source-digest "$GITHUB_SHA" --signer-workflow "${GITHUB_REPOSITORY}/.github/workflows/publish.yml"
+          echo "ref=${repository}@${digest}" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TARGET: ${{ matrix.target }}
+
+      - name: Build and check the template
+        if: steps.key.outputs.present == 'true'
+        run: |
+          tags=(--tag "sha-${GITHUB_SHA}")
+          if [[ "$GITHUB_REF" =~ ^refs/tags/v([0-9]+)\.([0-9]+)\.([0-9]+)$ ]]; then
+            version="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.${BASH_REMATCH[3]}"
+            tags+=(--tag "$version" --tag "${BASH_REMATCH[1]}.${BASH_REMATCH[2]}" --tag latest)
+          elif [ "$GITHUB_REF" = "refs/heads/main" ]; then
+            tags+=(--tag edge)
+          fi
+          uv sync --frozen --no-default-groups --group build
+          uv run --frozen --no-sync scripts/build_template.py \
+            --target "$TARGET" --image "$IMAGE" --name "$NAME" "${tags[@]}"
+        env:
+          E2B_API_KEY: ${{ secrets.E2B_API_KEY }}
+          IMAGE: ${{ steps.image.outputs.ref }}
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}

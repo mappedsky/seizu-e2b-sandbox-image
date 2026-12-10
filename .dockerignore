@@ -1,0 +1,6 @@
+# Only what the Dockerfile copies or mounts.
+*
+!pyproject.toml
+!uv.lock
+!agent/package.json
+!agent/package-lock.json
