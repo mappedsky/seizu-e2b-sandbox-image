@@ -39,7 +39,7 @@ every tool present and installs nothing:
 | `codex` (Codex CLI) | 0.172.0 | `agent/package-lock.json` integrity hashes |
 | `opencode` | 1.19.6 | `agent/package-lock.json` integrity hashes |
 
-The CLIs are root-owned and their self-updates are off
+In the image, every tool is root-owned and the CLIs' self-updates are off
 (`DISABLE_AUTOUPDATER`, `OPENCODE_DISABLE_AUTOUPDATE`; Codex, installed from
 npm, does not update itself), so a run uses the versions the image was built
 with. Because `gh` is present, Seizu's `REMEDIATION_GH_VERSION` and
