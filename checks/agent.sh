@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # What Seizu's coding agent and push sandboxes need from the agent template,
 # checked as the user that runs them: every tool on PATH in a plain and a login
-# shell, each tool runs, and none of the CLIs can be replaced by that user.
+# shell, and each tool runs. Runs both against the image (scripts/check-image.sh)
+# and in a sandbox of a new template (scripts/build_template.py), so it checks
+# nothing E2B changes: E2B's user has sudo and may own /usr/local.
 set -euo pipefail
 
 tools=(git gh curl node npm uv claude codex opencode)
@@ -24,13 +26,5 @@ uv --version
 claude --version
 codex --version
 echo "opencode $(opencode --version)"
-
-for tool in gh claude codex opencode; do
-  bin="$(readlink -f "$(command -v "$tool")")"
-  if [ -w "$bin" ]; then
-    echo "FAIL  $tool ($bin) is writable by $(id -un 2>/dev/null || id -u)" >&2
-    exit 1
-  fi
-done
 
 echo "ok    agent tools, as $(id -un 2>/dev/null || id -u)"

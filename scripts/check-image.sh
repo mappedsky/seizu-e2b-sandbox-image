@@ -41,6 +41,22 @@ docker run --rm --user 0 "$image" bash -c '
 '
 echo "ok    E2B can install its runtime from the sources ${image} ships"
 
+# The image as built leaves no tool writable by an unprivileged user, so a
+# self-update cannot replace one. Checked here only: in an E2B sandbox the user
+# has sudo, and E2B may hand it /usr/local.
+if [ "$target" = agent ]; then
+  docker run --rm --network none --user 1000:1000 "$image" bash -c '
+    for tool in git gh node npm uv uvx claude codex opencode; do
+      bin="$(readlink -f "$(command -v "$tool")")"
+      if [ -w "$bin" ]; then
+        echo "FAIL  $tool ($bin) is writable by uid 1000 in the image" >&2
+        exit 1
+      fi
+    done
+  '
+  echo "ok    no tool in ${image} is writable by an unprivileged user"
+fi
+
 # uid 1000 stands in for E2B's `user`, which is not root.
 docker run --rm --network none --user 1000:1000 --env HOME=/tmp/home --workdir /tmp \
   --volume "${root}/checks/${target}.sh:/opt/check.sh:ro" \
