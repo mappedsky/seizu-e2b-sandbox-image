@@ -36,6 +36,12 @@ first.
   release tarballs by `ADD --checksum`, apt packages at exact versions from a
   dated `snapshot.debian.org` archive. Pick releases at least seven days old,
   matching `exclude-newer` in `pyproject.toml`.
+- **The snapshot is for this Dockerfile's own apt runs only**
+  (`APT_CONFIG=/etc/apt/snapshot.conf`). Never write it into
+  `/etc/apt/sources.list.d`: E2B provisions every template with a plain
+  `apt-get update` against the image's sources, and a snapshot's Release files
+  expire within days, so every template build fails. `scripts/check-image.sh`
+  runs that provisioning as a dry run.
 - **Workflows** start from `permissions: {}`, grant per job, and check out with
   `persist-credentials: false`. `zizmor` and `actionlint` run in pre-commit.
 

@@ -27,6 +27,20 @@ if [ -n "$user" ] && [ "$user" != "root" ] && [ "$user" != "0" ]; then
   exit 1
 fi
 
+# E2B builds a template by installing its runtime into the image with a plain
+# apt-get, as root, from the sources the image ships. Do the same, as a dry run:
+# this fails if those sources cannot be read (an expired snapshot, say) or the
+# packages cannot be resolved. The list is E2B's provisioning list as of
+# 2026-12; it needs the network.
+docker run --rm --user 0 "$image" bash -c '
+  set -euo pipefail
+  apt-get -q update
+  apt-get install --simulate --no-install-recommends --yes \
+    systemd systemd-sysv openssh-server sudo chrony socat curl ca-certificates \
+    fuse3 iptables git nfs-common less nftables iputils-ping jq iproute2 >/dev/null
+'
+echo "ok    E2B can install its runtime from the sources ${image} ships"
+
 # uid 1000 stands in for E2B's `user`, which is not root.
 docker run --rm --network none --user 1000:1000 --env HOME=/tmp/home --workdir /tmp \
   --volume "${root}/checks/${target}.sh:/opt/check.sh:ro" \

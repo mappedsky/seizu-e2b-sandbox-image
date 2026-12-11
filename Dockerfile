@@ -8,7 +8,7 @@
 #   agent    What Seizu's coding agent runs: git, gh, Node.js with npm, uv, and
 #            the claude, codex and opencode CLIs. Release tarballs are pinned
 #            by SHA-256, the CLIs by integrity hash from agent/package-lock.json,
-#            and git by a dated Debian snapshot. Also the image of the push
+#            and git by a dated Debian snapshot (see base). Also the image of the push
 #            sandbox, which needs only git and gh.
 #   proxy    The credential proxy: LiteLLM's proxy server, from the `proxy`
 #            group in uv.lock, wheels only, hash-checked. It holds the real
@@ -32,10 +32,17 @@ ADD --checksum=sha256:79e7ab5db738c48777b696e374f8b428f0647debfb424f44d2f4263704
 
 FROM python:3.13-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS base
 
-# apt resolves against the Debian archive as it was at this timestamp, so a
-# rebuild installs the same packages. Each target installs exact versions.
+# This image's own apt installs resolve against the Debian archive as it was at
+# this timestamp, so a rebuild installs the same packages; each target installs
+# exact versions. The snapshot is a sources directory of its own, read only by
+# apt runs given APT_CONFIG=/etc/apt/snapshot.conf, and the image ships the base
+# image's Debian sources unchanged: E2B installs its runtime (systemd, openssh,
+# sudo, ...) into the image with a plain `apt-get update`, which refuses a
+# snapshot whose Release files have expired, and those packages should carry
+# current security fixes anyway. The template's build id pins what it got.
 ARG DEBIAN_SNAPSHOT=20261120T000000Z
-RUN printf '%s\n' \
+RUN mkdir /etc/apt/snapshot.sources.d \
+ && printf '%s\n' \
         'Types: deb' \
         "URIs: http://snapshot.debian.org/archive/debian/${DEBIAN_SNAPSHOT}" \
         'Suites: trixie trixie-updates' \
@@ -47,7 +54,13 @@ RUN printf '%s\n' \
         'Suites: trixie-security' \
         'Components: main' \
         'Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg' \
-        > /etc/apt/sources.list.d/debian.sources
+        > /etc/apt/snapshot.sources.d/debian.sources \
+ && printf '%s\n' \
+        'Dir::Etc::SourceParts "/etc/apt/snapshot.sources.d";' \
+        'Dir::Etc::SourceList "/dev/null";' \
+        'Acquire::Check-Valid-Until "false";' \
+        'Acquire::Retries "5";' \
+        > /etc/apt/snapshot.conf
 
 ENV LANG=C.UTF-8 \
     PIP_DISABLE_PIP_VERSION_CHECK=1 \
@@ -61,8 +74,8 @@ FROM base AS proxy
 # and archives live only for this step.
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     --mount=type=tmpfs,target=/var/cache/apt \
-    apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update \
- && apt-get install --yes --no-install-recommends -o Acquire::Retries=5 \
+    APT_CONFIG=/etc/apt/snapshot.conf apt-get update \
+ && APT_CONFIG=/etc/apt/snapshot.conf apt-get install --yes --no-install-recommends \
         curl=8.14.1-2+deb13u7
 
 # LiteLLM's proxy (the `proxy` group in pyproject.toml), wheels only, each
@@ -91,8 +104,8 @@ FROM base AS agent
 # git, curl, and the libatomic Node.js links against.
 RUN --mount=type=tmpfs,target=/var/lib/apt/lists \
     --mount=type=tmpfs,target=/var/cache/apt \
-    apt-get -o Acquire::Check-Valid-Until=false -o Acquire::Retries=5 update \
- && apt-get install --yes --no-install-recommends -o Acquire::Retries=5 \
+    APT_CONFIG=/etc/apt/snapshot.conf apt-get update \
+ && APT_CONFIG=/etc/apt/snapshot.conf apt-get install --yes --no-install-recommends \
         curl=8.14.1-2+deb13u7 \
         git=1:2.47.3-0+deb13u1 \
         libatomic1=14.2.0-19

@@ -123,9 +123,13 @@ and attested, with the same tags, and checks it.
   wheels and `curl`.
 - **Every input is pinned:** the base image and uv by digest, Python packages
   by hash, release tarballs by SHA-256, the CLIs by the lockfile's integrity
-  hashes, apt packages from a dated Debian snapshot at exact versions, GitHub
+  hashes, this image's apt packages from a dated Debian snapshot at exact
+  versions, GitHub
   Actions and pre-commit hooks by commit. Dependencies resolve only to releases
-  at least seven days old.
+  at least seven days old. The image itself ships Debian's ordinary sources,
+  so the runtime E2B installs into it when building a template (systemd,
+  openssh-server, sudo and others) comes with current security fixes, and the
+  build id pins what it got.
 - **A template is built only from an attested digest.** The builder refuses an
   image named by tag, and the publish workflow verifies the image's attestation
   (this repository, this commit, the publish workflow) before E2B pulls it.
@@ -172,8 +176,9 @@ prove the proxy path with Seizu's `make remediation_smoke SMOKE_PROXY=1`.
   `--checksum` to the `linux-x64` / `linux_amd64` value in the release's
   `SHASUMS256.txt` (Node.js) or `gh_<version>_checksums.txt` (gh).
 - *apt packages:* move `DEBIAN_SNAPSHOT` to a newer timestamp, and the exact
-  versions to what that snapshot holds (`apt-cache policy git curl libatomic1`
-  in a container using it).
+  versions to what that snapshot holds (`APT_CONFIG=/etc/apt/snapshot.conf
+  apt-get update && APT_CONFIG=/etc/apt/snapshot.conf apt-cache policy git curl
+  libatomic1` in the built image, as root).
 
 Then `make check-agent`.
 
