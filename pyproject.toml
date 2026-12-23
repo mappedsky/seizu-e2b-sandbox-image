@@ -42,6 +42,9 @@ exclude-newer = "7 days"
 # LiteLLM's exact pins (rich<14, for one) are incompatible with a current e2b
 # SDK, so each group resolves on its own.
 conflicts = [[{ group = "proxy" }, { group = "build" }]]
+# e2b requires wcmatch<12; override it to the current major so the resolver
+# does not fall back to the older release.
+override-dependencies = ["wcmatch==13.0.0"]
 
 [tool.ruff]
 line-length = 120
